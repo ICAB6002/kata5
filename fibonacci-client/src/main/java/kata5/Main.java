@@ -1,44 +1,37 @@
 package kata5;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.util.concurrent.ThreadLocalRandom;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 public class Main {
-    private final static String address = "http://localhost:8080";
+    private static final List<String> ROUTES = List.of("/api/v1/fibonacci/", "/api/v2/fibonacci/");
+    private static final int TERMS = 10;
 
-    static void main() throws InterruptedException, IOException {
-        try (HttpClient client = client()) {
-            while (true) {
-                int terms = ThreadLocalRandom.current().nextInt(1, 48);
-                HttpRequest request = request(terms);
-                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-                showResponse(response);
-                Thread.sleep(100);
+    static void main(String[] args) throws InterruptedException {
+        String baseUrl = args.length > 0 ? args[0] : "http://localhost:8090";
+        int requests = args.length > 1 ? Integer.parseInt(args[1]) : 6;
+        try (FibonacciClient client = new FibonacciClient(baseUrl)) {
+            for (String route : ROUTES) {
+                check(client, route, requests);
             }
         }
     }
 
-    private static void showResponse(HttpResponse<String> response) {
-        if (response.statusCode() / 100 != 2) System.out.println("NGINX response " + response.statusCode());
-        else {
-            String node = response.headers().firstValue("X-Node").orElse("unknown");
-            System.out.println("Node: " + node + " | Body: " + response.body());
+    private static void check(FibonacciClient client, String route, int requests) throws InterruptedException {
+        System.out.println("== GET " + route + "?n=" + TERMS);
+        Map<String, Integer> repliesByNode = new TreeMap<>();
+        for (int i = 1; i <= requests; i++) {
+            try {
+                Reply reply = client.get(route, TERMS);
+                System.out.printf("%d. %d | X-Node: %s | %s%n", i, reply.status(), reply.node(), reply.body());
+                repliesByNode.merge(reply.node(), 1, Integer::sum);
+            } catch (IOException e) {
+                System.out.printf("%d. Sin respuesta (%s)%n", i, e.getClass().getSimpleName());
+            }
         }
-    }
-
-    private static HttpRequest request(int terms) {
-        return HttpRequest.newBuilder(URI.create(address).resolve("/api/v1/fibonacci/?n=" + terms))
-                .timeout(Duration.ofSeconds(5))
-                .GET()
-                .build();
-    }
-
-    private static HttpClient client() {
-        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+        System.out.println("Respuestas por réplica: " + repliesByNode);
+        System.out.println();
     }
 }
