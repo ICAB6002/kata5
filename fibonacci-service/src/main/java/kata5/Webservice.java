@@ -6,31 +6,22 @@ import io.javalin.config.JavalinConfig;
 import io.javalin.http.Context;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.util.Map;
 
 public final class Webservice {
-	private final String id;
-	private final String host;
-	private final int port;
-	private final String consul;
+	private final Replica replica;
+	private final ConsulRegistry registry;
+	private final Gson gson = new Gson();
 
-	public Webservice(String id, String host, int port, String consul) {
-		this.id = id;
-		this.host = host;
-		this.port = port;
-		this.consul = consul;
+	public Webservice(Replica replica, ConsulRegistry registry) {
+		this.replica = replica;
+		this.registry = registry;
 	}
 
 	public void start() throws IOException, InterruptedException {
-		Javalin app = Javalin.create(this::init).start(host, port);
+		Javalin app = Javalin.create(this::init).start(replica.host(), replica.port());
 		try {
-			register();
-			System.out.println("Registered : " + id + " as " + host() + ":" + port);
+			registry.register(replica);
+			System.out.println("Registered : " + replica.id() + " in " + replica.service() + " as " + replica.address() + ":" + replica.port());
 		} catch (IOException | InterruptedException | RuntimeException failure) {
 			app.stop();
 			throw failure;
@@ -47,73 +38,15 @@ public final class Webservice {
 	}
 
 	private void fibonacci(Context context) {
-		int terms = Integer.parseInt(context.queryParam("n"));
-		context.header("X-Node", id);
-		context.result(new Gson().toJson(fibonacci(terms)));
-	}
-
-	private int[] fibonacci(int n) {
-		int[] result = new int[n];
-		int a = 0;
-		int b = 1;
-		for (int i = 0; i < n; i++) {
-			result[i] = a;
-			a = b;
-			b += result[i];
+		context.header("X-Node", replica.id());
+		String n = context.queryParam("n");
+		try {
+			int terms = Integer.parseInt(n);
+			if (terms < 0 || terms > FibonacciSeries.MAX_TERMS) throw new NumberFormatException();
+			context.status(200).contentType("application/json").result(gson.toJson(FibonacciSeries.calculate(terms)));
+		} catch (NumberFormatException e) {
+			context.status(400).contentType("text/plain; charset=utf-8")
+					.result("n debe ser un número entero entre 0 y " + FibonacciSeries.MAX_TERMS);
 		}
-		return result;
-	}
-
-	private void register() throws IOException, InterruptedException {
-		try (HttpClient client = client()) {
-			HttpResponse<String> response = client.send(requestWith(json()), HttpResponse.BodyHandlers.ofString());
-			if (response.statusCode() / 100 != 2) {
-				throw new IOException("Consul rechazó el registro (HTTP " + response.statusCode() + "): " + response.body());
-			}
-		}
-	}
-
-	private static HttpClient client() {
-		return HttpClient.newBuilder()
-				.connectTimeout(Duration.ofSeconds(3))
-				.build();
-	}
-
-	private HttpRequest requestWith(String json) {
-		return HttpRequest
-				.newBuilder(URI.create(consul).resolve("/v1/agent/service/register"))
-				.timeout(Duration.ofSeconds(5))
-				.header("Content-Type", "application/json")
-				.PUT(HttpRequest.BodyPublishers.ofString(json))
-				.build();
-	}
-
-	private String host() {
-		return isLocalHost() ? "host.docker.internal" : host;
-	}
-
-	private boolean isLocalHost() {
-		return "localhost".equals(host) ||
-			   "127.0.0.1".equals(host) ||
-			   "0.0.0.0".equals(host);
-	}
-
-	private String healthUrl() {
-		return "http://" + host() + ":" + port + "/health";
-	}
-
-	private String json() {
-		return new Gson().toJson(Map.of(
-				"ID", id,
-				"Name", "fibonacci_service_v1",
-				"Address", host(),
-				"Port", port,
-				"Check", Map.of(
-					"HTTP", healthUrl(),
-					"Interval", "5s",
-					"Timeout", "2s",
-					"DeregisterCriticalServiceAfter", "10m"
-				)
-		));
 	}
 }
