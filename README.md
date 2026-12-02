@@ -153,7 +153,7 @@ Hay que esperar porque Consul comprueba la salud cada 5 segundos y NGINX guarda 
 
 ## Vídeo
 
-Enlace al vídeo (máximo 7 minutos): PENDIENTE
+Enlace al vídeo: https://youtu.be/yG-DWxcvubY
 
 ## Cómo he repetido la kata
 
